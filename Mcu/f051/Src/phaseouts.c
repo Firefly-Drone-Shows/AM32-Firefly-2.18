@@ -287,7 +287,9 @@ void phaseALOW()
 
 void allOff()
 {
-    fullBrake();
+    phaseAFLOAT();
+    phaseBFLOAT();
+    phaseCFLOAT();
 }
 
 void comStep(char newStep)

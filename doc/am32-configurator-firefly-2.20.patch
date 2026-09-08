@@ -1,0 +1,57 @@
+diff --git a/pages/configurator.vue b/pages/configurator.vue
+index b33c05e..c1ace65 100644
+--- a/pages/configurator.vue
++++ b/pages/configurator.vue
+@@ -648,14 +648,20 @@ const FIREFLY_DEAD_TIME_DEFAULTS: Record<string, number> = {
+     AT32DEV_F421: 60,
+     TBS_12S_F421: 120,
+     TBS_16S_L431: 120,
+-    FIREFLY_G20_F051: 24
++    FIREFLY_G20_F051: 24,
++    FIREFLY_G20_F051_CAN: 24
+ };
++// firefly: boards whose firmware floors dead time at the compiled default (slider can only add)
++const FIREFLY_DEAD_TIME_FLOORED = new Set(['FIREFLY_G20_F051', 'FIREFLY_G20_F051_CAN']);
+ const FIREFLY_DEAD_TIME_FALLBACK = 60; // used until a board is connected / for unknown targets
+ const connectedDeadTime = computed(() => {
+     const name = escStore.firstValidEscData?.data.meta.am32.fileName;
+     return (name ? FIREFLY_DEAD_TIME_DEFAULTS[name] : undefined) ?? FIREFLY_DEAD_TIME_FALLBACK;
+ });
+-const deadTimeOffsetMin = computed(() => 1 - connectedDeadTime.value); // reaches effective 1
++const deadTimeOffsetMin = computed(() => {
++    const name = escStore.firstValidEscData?.data.meta.am32.fileName;
++    return name && FIREFLY_DEAD_TIME_FLOORED.has(name) ? 0 : 1 - connectedDeadTime.value; // reaches effective 1 (or the board floor)
++});
+ const deadTimeOffsetMax = computed(() => 127 - connectedDeadTime.value); // reaches effective 127 (linear ceiling)
+ const deadTimeHelp = computed(() => `Dead-time offset from this board's firmware default (DEAD_TIME = ${connectedDeadTime.value} on the connected ESC). 0 = that default. Each step = 1 unit; the range spans the full linear register (effective 1–127). Negative lowers dead time below the default — shoot-through risk. Bake a chosen value in as #define DEAD_TIME = ${connectedDeadTime.value} + (slider value). Requires Firefly AM32 firmware.`);
+ 
+diff --git a/src/eeprom.ts b/src/eeprom.ts
+index aacecde..22e32b8 100644
+--- a/src/eeprom.ts
++++ b/src/eeprom.ts
+@@ -76,21 +76,25 @@ export const EepromLayout = {
+     DEAD_TIME: {
+         offset: 0x0D,
+         size: 1,
++        minEepromVersion: 3, // firefly: layout 3 only; on layout 2 these bytes are the board name
+         default: 128 // firefly: centered encoding, 128 = board firmware default (DEAD_TIME)
+     },
+     MIN_BEMF_COUNTS: {
+         offset: 0x0E,
+         size: 1,
++        minEepromVersion: 3, // firefly: layout 3 only; on layout 2 these bytes are the board name
+         default: 0
+     },
+     FILTER_LEVEL: {
+         offset: 0x0F,
+         size: 1,
++        minEepromVersion: 3, // firefly: layout 3 only; on layout 2 these bytes are the board name
+         default: 0
+     },
+     DESYNC_SENSITIVITY: {
+         offset: 0x10,
+         size: 1,
++        minEepromVersion: 3, // firefly: layout 3 only; on layout 2 these bytes are the board name
+         default: 0
+     },
+     MOTOR_DIRECTION: {

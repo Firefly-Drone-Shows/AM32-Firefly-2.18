@@ -19,7 +19,10 @@ typedef union EEprom_u {
         uint8_t current_I; //10 0-255
         uint8_t current_D; //11 0-255
         uint8_t active_brake_power; //12  1-5 percent duty cycle
-        char reserved_eeprom_3[4]; //13-16  
+        uint8_t dead_time_set; // 13 firefly: 0/0xFF = compiled DEAD_TIME default; else dead time clamped to [DEAD_TIME, 200] (SAFETY: never below board default)
+        uint8_t min_bemf_counts_set; // 14 firefly: 0/0xFF = TARGET_MIN_BEMF_COUNTS default, else steady-state BEMF confirm count
+        uint8_t filter_level_set; // 15 firefly: 0/0xFF = no change, else extra BEMF filter samples added
+        uint8_t desync_sensitivity; // 16 firefly: 0/0xFF = default (>>1), else interval-jump divisor shift (1-4)
         uint8_t dir_reversed; // 17
         uint8_t bi_direction; // 18
         uint8_t use_sine_start; // 19

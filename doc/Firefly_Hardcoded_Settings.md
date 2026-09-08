@@ -1,115 +1,50 @@
-# Firefly Hard-Coded ESC Settings
+# Firefly baseline ESC settings (AM32 2.20x, EEPROM layout 3)
 
-This document decodes the 192-byte `fireflySettings[]` array in `Src/main.c` for the Firefly fork of AM32, target `FIREFLY_G20_F051`. These settings are loaded into `eepromBuffer` at every boot via `setFireflySettings()`, overriding whatever is stored in flash EEPROM.
+`fireflySettings[192]` in `Src/main.c` is the **seed** for both Firefly targets
+(`FIREFLY_G20_F051` PWM and `FIREFLY_G20_F051_CAN` DroneCAN). It is the 2.189
+table the pilots flew, translated to the 2.20 EEPROM layout.
 
-Byte offsets correspond to the `EEprom_t` struct defined in `Inc/eeprom.h`. **Note:** the 2.20 EEPROM layout differs from 2.18 — the `firmware_name` field that lived at bytes 5–16 is gone, replaced by new settings (max_ramp, minimum_duty_cycle, current PID, active brake power). Firmware name now comes from the `FIRMWARE_NAME` define in `targets.h`.
+## How it is used
 
-## Important behavior note
+At boot `loadEEpromSettings()` reads the EEPROM page (0x08007C00). If byte 1
+(`eeprom_version`) is not `EEPROM_VERSION` (3) - blank page, zeroed page, or a
+2.189 page (version 2) - bytes 0..175 are replaced by the table and the page is
+written back. Bytes 176..191 (CAN node id, esc index, require_arming, rates)
+are always kept. Otherwise the page is used as-is.
 
-The hard-coded settings are loaded into **RAM only** — they are never written to the EEPROM flash sector. As a result, the AM32 web configurator (am32.ca) will display whatever stale or uninitialized values are physically in the flash sector, **not** the values shown below. The ESC itself runs from RAM and behaves according to these hard-coded values regardless of what the configurator displays.
+So the EEPROM page **is** the settings store. Tune from the Firefly configurator
+(https://firefly-am32-configurator.vercel.app) or am32.ca; saves persist. To
+return a unit to the baseline, erase the page (or flash a `can_config_mN.bin`
+from `tools/gen_firefly_can_config.py`) and power cycle.
 
-## Header / EEPROM identity
+The CAN image is a dual-input image: PWM/DShot capture and DroneCAN are both
+compiled in. A board whose page carries a provisioned CAN node id (1..127) is
+treated as a CAN drone: `input_type` is set to DroneCAN in RAM every boot,
+which disables the capture interrupt. A board with no node id (0xFF) keeps the
+page's input type (Auto by default) and behaves like the plain PWM image.
 
-| Byte | Setting | Hex | Value |
-|------|---------|-----|-------|
-| 0 | reserved_0 | 0x01 | — |
-| 1 | eeprom_version | 0x03 | Layout v3 (matches AM32 2.20) |
-| 2 | reserved_1 | 0x0B | — |
-| 3–4 | firmware version | macros | 2.20 (uses `VERSION_MAJOR` / `VERSION_MINOR`) |
+## Translation from the 2.189 table
 
-## New 2.20 settings (bytes 5–16)
+| Bytes | 2.189 (layout 2) | 2.20x (layout 3) | Why |
+|---|---|---|---|
+| 5 | `'F'` (firmware name) | max_ramp 160 (0xA0) | new field; 160 = upstream default, keeps the compiled ramp speeds |
+| 6 | `'i'` | minimum_duty_cycle 3 (30) | 2.18 derived min duty = startup_power/3 = 33 |
+| 7 | `'r'` | disable_stick_calibration 0 | same behaviour as 2.18 |
+| 8 | `'e'` | absolute_voltage_cutoff 0 | only used when low_voltage_cut_off == 2 (ours is 0) |
+| 9-11 | `'f','l','y'` | current P/I/D 100/0/100 | upstream defaults; current limit is off (byte 44 = 102) |
+| 12 | `' '` | active_brake_power 0 | off |
+| 13-16 | `'G','2','0',0` | 0xFF x4 | Firefly tuning levers unset = compiled defaults |
+| 23 | advance_level 2 | 26 (0x1A) | layout-3 encoding: (2<<3)+10, still 15 deg |
+| 25 | startup_power 100 | 70 (0x46) | 2.20 startup duty = min_duty + startup_power = 30+70 = 100, as before |
+| 26-175 | unchanged | unchanged | motor 980KV/14 poles, 25 kHz fixed PWM, comp PWM, auto-advance on, beep 10, servo 1040/1960/1500/50, sine changeover 15, drag 10, driving brake 10, temp limit off, current limit off, sine power 6, input auto |
 
-| Byte | Setting | Hex | Meaning |
-|------|---------|-----|---------|
-| 5 | max_ramp | 0x32 | **5.0 % duty per ms** ramp rate |
-| 6 | minimum_duty_cycle | 0x07 | **3.5 %** minimum duty cycle |
-| 7 | disable_stick_calibration | 0x00 | Stick calibration enabled (default) |
-| 8 | absolute_voltage_cutoff | 0x00 | Off (low-voltage cutoff disabled) |
-| 9 | current_P | 0x64 | 100 (stock default) |
-| 10 | current_I | 0x00 | 0 (stock default) |
-| 11 | current_D | 0x64 | 100 (stock default) |
-| 12 | active_brake_power | 0x00 | Off |
-| 13–16 | reserved_eeprom_3 | 0x00 ×4 | — |
+## Firefly tuning levers (bytes 13-16, from am32-extra-sliders)
 
-## Motor direction & mode
+| Byte | Field | Meaning | Default |
+|---|---|---|---|
+| 13 | dead_time_set | centered offset, 128 = compiled DEAD_TIME (24). **On HARDWARE_GROUP_FIREFLY the effective value is floored at DEAD_TIME**; the slider can only add. | 0/0xFF |
+| 14 | min_bemf_counts_set | steady-state BEMF confirmations (compiled 3) | 0/0xFF |
+| 15 | filter_level_set | extra comparator filter samples, added, clamp 30 | 0/0xFF |
+| 16 | desync_sensitivity | desync interval-jump divisor shift 1..4 (1 = /2) | 0/0xFF |
 
-| Byte | Setting | Hex | Meaning |
-|------|---------|-----|---------|
-| 17 | dir_reversed | 0x00 | Normal direction (not reversed) |
-| 18 | bi_direction | 0x00 | Unidirectional (not 3D mode) |
-| 19 | use_sine_start | 0x00 | Sinusoidal startup OFF |
-| 20 | comp_pwm | 0x01 | Complementary PWM ON |
-| 21 | variable_pwm | 0x00 | Fixed PWM frequency (not variable) |
-| 22 | stuck_rotor_protection | 0x00 | OFF |
-| 23 | advance_level | 0x1E | **18.75°** timing advance (new format: `(degrees / 0.9375) + 10` = 30) |
-
-## PWM & power
-
-| Byte | Setting | Hex | Meaning |
-|------|---------|-----|---------|
-| 24 | pwm_frequency | 0x18 | **24 kHz** |
-| 25 | startup_power | 0x5A | **90 %** |
-| 26 | motor_kv | 0x18 | **980 KV** (formula: 24 × 40 + 20) |
-| 27 | motor_poles | 0x0E | **14 poles** (7 pole pairs) |
-
-## Braking & protections
-
-| Byte | Setting | Hex | Meaning |
-|------|---------|-----|---------|
-| 28 | brake_on_stop | 0x00 | OFF |
-| 29 | stall_protection | 0x00 | OFF |
-| 30 | beep_volume | 0x0A | **10** |
-| 31 | telemetry_on_interval | 0x00 | OFF (no 30 ms KISS telemetry) |
-
-## Servo input calibration
-
-| Byte | Setting | Hex | Meaning |
-|------|---------|-----|---------|
-| 32 | servo.low_threshold | 0x91 | **1040 µs** (low end of stick) |
-| 33 | servo.high_threshold | 0x69 | **1960 µs** (high end of stick) |
-| 34 | servo.neutral | 0x7E | **1500 µs** (center / neutral) |
-| 35 | servo.dead_band | 0x32 | **50 µs** dead band around neutral |
-
-Transformations (from `main.c`):
-- `servo_low_threshold  = low_threshold  * 2 + 750`
-- `servo_high_threshold = high_threshold * 2 + 1750`
-- `servo_neutral        = neutral + 1374`
-
-## Battery cutoff
-
-| Byte | Setting | Hex | Meaning |
-|------|---------|-----|---------|
-| 36 | low_voltage_cut_off | 0x00 | OFF (low-voltage cutoff disabled) |
-| 37 | low_cell_volt_cutoff | 0x32 | 3.0 V/cell (formula: 50 + 250) — moot since cutoff is off |
-
-## Throttle behavior
-
-| Byte | Setting | Hex | Meaning |
-|------|---------|-----|---------|
-| 38 | rc_car_reverse | 0x00 | OFF (not RC car bidirectional) |
-| 39 | use_hall_sensors | 0x00 | OFF |
-| 40 | sine_mode_changeover | 0x05 | 5 % throttle (default min) |
-| 41 | drag_brake_strength | 0x0A | 10 (default max) |
-| 42 | driving_brake_strength | 0x03 | **Level 3** (lower = weaker brake; sets dead_time_override = DEAD_TIME + 120) |
-
-## Limits
-
-| Byte | Setting | Hex | Meaning |
-|------|---------|-----|---------|
-| 43 | limits.temperature | 0xFF | Disabled (255 = no temp limit) |
-| 44 | limits.current | 0x00 | Disabled (0 = no current limit) |
-| 45 | sine_mode_power | 0x05 | 5 (default) |
-| 46 | input_type | 0x01 | **DSHOT_IN** (1) — DShot protocol forced |
-| 47 | auto_advance | 0x00 | OFF |
-
-## Startup tune (bytes 48–175)
-
-All 128 bytes set to **0xFF** (`ERASED_FLASH_BYTE`). This means no custom BlueJay tune is stored, so `playStartupTune()` plays the default Firefly 3-tone ascending startup sound.
-
-## CAN / DroneCAN (bytes 176–191)
-
-All 16 bytes set to **0xFF** (erased-flash sentinel). CAN is unconfigured — this ESC does not use DroneCAN.
-
-## Summary
-
-DShot input, 14-pole 980 KV motor, fixed 24 kHz PWM with complementary output, **18.75° fixed timing advance** (auto-advance off), 90 % startup power, 5.0 % duty/ms ramp rate, 3.5 % minimum duty cycle, **driving brake level 3** (relatively weak — gives more dead time during deceleration), max drag brake, no battery cutoff, no temperature/current limits, normal direction, no sine startup, no stall protection. Standard 1000–2000 µs servo range with 1500 µs center is configured but unused at runtime since DShot is forced. Default 3-tone Firefly startup tune.
+Details: `docs/firefly-sync-tuning.md`.

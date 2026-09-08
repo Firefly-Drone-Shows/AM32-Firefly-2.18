@@ -323,7 +323,7 @@ uint8_t crsf_input_channel = 1;
 uint8_t crsf_output_PWM_channel = 2;
 uint8_t telemetry_interval_ms = 30;
 uint8_t temp_advance;
-#ifdef FIREFLY_G20_F051
+#ifdef HARDWARE_GROUP_FIREFLY
 uint16_t motor_kv = 980;
 #else
 uint16_t motor_kv = 2000;
@@ -342,7 +342,7 @@ uint8_t servo_dead_band = 100;
 
 //========================= Battery Cuttoff Settings ========================
 char LOW_VOLTAGE_CUTOFF = 0; // Turn Low Voltage CUTOFF on or off
-#ifdef FIREFLY_G20_F051
+#ifdef HARDWARE_GROUP_FIREFLY
 uint16_t low_cell_volt_cutoff = 200; // 2.0volts per cell
 #else
 uint16_t low_cell_volt_cutoff = 330; // 3.3volts per cell
@@ -597,79 +597,72 @@ int32_t doPidCalculations(struct fastPID* pidnow, int actual, int target)
     return pidnow->pid_output;
 }
 
-#ifdef FIREFLY_G20_F051
-// Firefly hard-coded ESC settings for AM32 2.20 EEPROM layout (eeprom_version 3).
-// Loaded into RAM at every boot via setFireflySettings(); flash is intentionally
-// not written so the AM32 configurator may show stale values - that's expected.
-// See doc/Firefly_Hardcoded_Settings.md for a per-byte breakdown.
+#ifdef HARDWARE_GROUP_FIREFLY
+// Firefly baseline ESC settings, AM32 2.20 EEPROM layout (eeprom_version 3).
+// This is the 2.189 table the pilots flew (autota_pwmrpm_su111.bin, see Manni)
+// translated to layout 3:
+//   bytes 5-16 are new in 2.20 (were the firmware name): max_ramp 160 keeps
+//   the compiled ramp, minimum_duty 3 + startup_power 70 reproduce the 2.18
+//   numbers (startup duty 100, minimum duty ~33) now that the two are split,
+//   the Firefly tuning levers (13-16) are left unset = compiled defaults.
+//   advance_level 26 is the layout-3 encoding of the old level 2 (15 deg).
+// It is only a seed: the EEPROM page is the real settings store, tunable from
+// the Firefly configurator, and is re-seeded from this table when the page
+// carries a different layout version (blank page, or a 2.189 page).
+// FW version bytes are macros so the main() version check does not rewrite.
 const unsigned char fireflySettings[192] = {
-    // bytes 0-11: header(0x01,ver=3,0x0B), version.major/minor, then new 2.20 fields
-    //             max_ramp=50(5%/ms), min_duty=7(3.5%), disable_stick_cal=0,
-    //             abs_volt_cutoff=0, current_P=100, current_I=0, current_D=100
-    0x01, EEPROM_VERSION, 0x0B, VERSION_MAJOR, VERSION_MINOR, 0x32, 0x07, 0x00, 0x00, 0x64, 0x00, 0x64,
-    // bytes 12-23: active_brake_power=0, reserved[4], dir_reversed=0, bi_dir=0,
-    //              use_sine_start=0, comp_pwm=1, variable_pwm=0, stuck_rotor=0, advance=30(18.75deg)
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x1E,
-    // bytes 24-35: pwm_freq=24(24kHz), startup_pwr=90, motor_kv=24(980KV), poles=14,
-    //              brake_on_stop=0, stall=0, beep_vol=10, telem_interval=0,
-    //              servo low=145(1040us), high=105(1960us), neutral=126(1500us), dead_band=50
-    0x18, 0x5A, 0x18, 0x0E, 0x00, 0x00, 0x0A, 0x00, 0x91, 0x69, 0x7E, 0x32,
-    // bytes 36-47: low_volt_cutoff=0(off), low_cell=50(3.0V/cell, moot), rc_car_rev=0,
-    //              hall=0, sine_changeover=5, drag_brake=10, driving_brake=3(level 3),
-    //              limits.temp=255(off), limits.current=0(off), sine_pwr=5,
-    //              input_type=1(DSHOT), auto_advance=0(off)
-    0x00, 0x32, 0x00, 0x00, 0x05, 0x0A, 0x03, 0xFF, 0x00, 0x05, 0x01, 0x00,
-    // bytes 48-175: tune[128] - all 0xFF means use default Firefly 3-tone startup
-    0x00, 0x78, 0x04, 0x04, 0x19, 0xBE, 0x7D, 0x00, 0x83, 0x3D, 0x00, 0x00,//60
-		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,//72
-		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,//84
-		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,//96
-		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,//108
-		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,//120
-		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,//132
-		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,//144
-		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,//156
-		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,//168
-		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    // bytes 176-191: can.* (16 bytes) - 0xFF means CAN unconfigured (this ESC does not use DroneCAN)
-    0xFF, 0xFF, 0xFF, 0xFF,
+    0x01, EEPROM_VERSION, 0x0B, VERSION_MAJOR, VERSION_MINOR, 0xA0, 0x03, 0x00, 0x00, 0x64, 0x00, 0x64,
+    0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x1A,
+    0x19, 0x46, 0x18, 0x0E, 0x00, 0x00, 0x0A, 0x00, 0x91, 0x69, 0x7E, 0x32,
+    0x00, 0x32, 0x00, 0x00, 0x0F, 0x0A, 0x0A, 0xFF, 0x66, 0x06, 0x00, 0x01,
+    0x00, 0x78, 0x04, 0x04, 0x19, 0xBE, 0x7D, 0x00, 0x83, 0x3D, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF,
     0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF
 };
 
 void setFireflySettings(void)
 {
-    // Overwrite RAM eepromBuffer with hard-coded Firefly settings.
-    // Flash is intentionally not updated (matches 2.189 behavior).
-    memcpy(&eepromBuffer, fireflySettings, sizeof(eepromBuffer));
+    // Seed the tuning bytes (0..175) from the table but keep the per-board
+    // CAN identity (node id, esc index, require_arming, rates) that
+    // tools/gen_firefly_can_config.py provisioned in bytes 176..191.
+    memcpy(&eepromBuffer, fireflySettings, 176);
 }
 #endif
 
 void loadEEpromSettings()
 {
-#ifdef FIREFLY_G20_F051
-    // Do not bother with eeprom since we hard-load settings at boot
-    // Okay okay, read settings
     read_flash_bin(eepromBuffer.buffer, eeprom_address, sizeof(eepromBuffer.buffer));
-    // Compare with VERSION_MAJOR
-    uint8_t save = 0;
-    if (VERSION_MAJOR != eepromBuffer.version.major || VERSION_MINOR != eepromBuffer.version.minor || EEPROM_VERSION > eepromBuffer.eeprom_version) {
-      save = 1;
-      //eepromBuffer.version.major = VERSION_MAJOR;
-      //eepromBuffer.version.minor = VERSION_MINOR;
-      //eepromBuffer.eeprom_version = EEPROM_VERSION;
-      //saveEEpromSettings();
+#ifdef HARDWARE_GROUP_FIREFLY
+    // Settings live in EEPROM and are tuned from the Firefly configurator.
+    // A page with a different layout version (0xFF blank, 0x00 zeroed, or
+    // 0x02 from a 2.189 unit) is re-seeded from the Firefly table and
+    // written back so the configurator shows real values. Pilots re-tune.
+    if (eepromBuffer.eeprom_version != EEPROM_VERSION) {
+        setFireflySettings();
+        saveEEpromSettings();
     }
-    // Now load our settings from array to eepromBuffer struct
-    setFireflySettings();
-    // Save if needed
-    if (save == 1) {
-      eepromBuffer.version.major = VERSION_MAJOR;
-      eepromBuffer.version.minor = VERSION_MINOR;
-      eepromBuffer.eeprom_version = EEPROM_VERSION;
-      saveEEpromSettings();
+#if DRONECAN_SUPPORT
+    // One image serves PWM and CAN drones. A board provisioned with a CAN
+    // node id (tools/gen_firefly_can_config.py) is a CAN drone: select the
+    // DroneCAN input in RAM so DroneCAN_Startup disables the PWM/DShot
+    // capture interrupt and a floating MTR_IN pad can never drive the motor.
+    // The page keeps whatever input_type the pilot set (shown by am32.ca),
+    // and a "send default config" cannot re-enable the capture on a CAN drone.
+    // Boards never provisioned (node id 0xFF/0) keep the page's input type,
+    // so PWM drones auto-detect as before.
+    if (eepromBuffer.can.can_node >= 1 && eepromBuffer.can.can_node <= 127) {
+        eepromBuffer.input_type = DRONECAN_IN;
     }
-#else
-    read_flash_bin(eepromBuffer.buffer, eeprom_address, sizeof(eepromBuffer.buffer));
+#endif
 #endif
     if(eepromBuffer.eeprom_version < EEPROM_VERSION){
       eepromBuffer.max_ramp = 160;    // 0.1% per ms to 25% per ms 
@@ -680,10 +673,10 @@ void loadEEpromSettings()
       eepromBuffer.current_I = 0; // 0-255
       eepromBuffer.current_D = 100; // 0-255
       eepromBuffer.active_brake_power = 0; // 1-5 percent duty cycle
-      eepromBuffer.reserved_eeprom_3[0] = 0; //14-16  for crsf input
-      eepromBuffer.reserved_eeprom_3[1] = 0;
-      eepromBuffer.reserved_eeprom_3[2] = 0;
-      eepromBuffer.reserved_eeprom_3[3] = 0;
+      eepromBuffer.dead_time_set = 0; // 13 firefly: 0 = use compiled DEAD_TIME
+      eepromBuffer.min_bemf_counts_set = 0; // 14 firefly: 0 = use TARGET_MIN_BEMF_COUNTS
+      eepromBuffer.filter_level_set = 0; // 15 firefly: 0 = no extra filtering
+      eepromBuffer.desync_sensitivity = 0; // 16 firefly: 0 = default desync sensitivity
     }
     // eepromBuffer.advance_level can either be set to 0-3 with config tools less than 1.90 or 10-42 with 1.90 or above 
     if (eepromBuffer.advance_level > 42 || (eepromBuffer.advance_level < 10 && eepromBuffer.advance_level > 3)){
@@ -778,6 +771,35 @@ void loadEEpromSettings()
 #endif
 #ifdef WCH
             TIM1->BDTR |= dead_time_override;
+#endif
+        }
+        // firefly: dead-time override (eeprom byte 13), authoritative final write.
+        // Centered encoding: stored 128 = board default (DEAD_TIME); each unit above/below
+        // shifts dead time by 1. Upstream Firefly fork has NO board-default floor (values
+        // below DEAD_TIME allowed, shoot-through risk accepted); HARDWARE_GROUP_FIREFLY
+        // re-adds the floor below.
+        // Clamp [1,127]: the dead-time generator (DTG / brk_bit.dtc) is only LINEAR over
+        // 0..127; above 127 the register switches to coarse, non-linear prescaled ranges, so
+        // we cap at 127 to keep "1 unit = 1 tick" honest (the board-aware configurator slider
+        // also caps effective dead time at 127).
+        // NOTE: if running-brake (driving_brake_strength < 10) is also active, the brake block
+        // above sets the duty-cycle floors from its own dead_time_override while this block sets
+        // the actual DTG -- the two can disagree slightly in that combination. 0/0xFF = default.
+        if (eepromBuffer.dead_time_set != 0 && eepromBuffer.dead_time_set != 0xFF) {
+            int32_t dt = (int32_t)DEAD_TIME + ((int32_t)eepromBuffer.dead_time_set - 128);
+            if (dt < 1) { dt = 1; }
+            if (dt > 127) { dt = 127; }
+#ifdef HARDWARE_GROUP_FIREFLY
+            // Firefly G20: the power stage has burnt before, so this board
+            // keeps a floor at the compiled DEAD_TIME. The slider only adds.
+            if (dt < DEAD_TIME) { dt = DEAD_TIME; }
+#endif
+            uint16_t firefly_dead_time = (uint16_t)dt;
+#ifdef ARTERY
+            TMR1->brk_bit.dtc = firefly_dead_time;
+#endif
+#ifdef STMICRO
+            LL_TIM_OC_SetDeadTime(TIM1, firefly_dead_time);
 #endif
         }
         if (eepromBuffer.limits.temperature < 70 || eepromBuffer.limits.temperature > 140) {
@@ -1582,6 +1604,7 @@ void tenKhzRoutine()
 
 void processDshot()
 {
+#ifndef CAN_ONLY_INPUT
     if (compute_dshot_flag == 1) {
         computeDshotDMA();
         compute_dshot_flag = 0;
@@ -1591,6 +1614,7 @@ void processDshot()
         compute_dshot_flag = 0;
         return;
     }
+#endif
     setInput();
 }
 
@@ -1943,8 +1967,14 @@ if(zero_crosses < 5){
      min_bemf_counts_down = TARGET_MIN_BEMF_COUNTS * 2;
    }
 }else{
-	  min_bemf_counts_up = TARGET_MIN_BEMF_COUNTS;
-	  min_bemf_counts_down = TARGET_MIN_BEMF_COUNTS;
+	  // firefly: optional steady-state min BEMF confirmation-count override (eeprom byte 14)
+	  if (eepromBuffer.min_bemf_counts_set && eepromBuffer.min_bemf_counts_set != 0xFF) {
+	    min_bemf_counts_up = eepromBuffer.min_bemf_counts_set;
+	    min_bemf_counts_down = eepromBuffer.min_bemf_counts_set;
+	  } else {
+	    min_bemf_counts_up = TARGET_MIN_BEMF_COUNTS;
+	    min_bemf_counts_down = TARGET_MIN_BEMF_COUNTS;
+	  }
 }
 
        RELOAD_WATCHDOG_COUNTER();
@@ -2044,7 +2074,9 @@ if(zero_crosses < 5){
 #endif
         average_interval = e_com_time / 3;
         if (desync_check && zero_crosses > 10) {
-            if ((getAbsDif(last_average_interval, average_interval) > average_interval >> 1) && (average_interval < 2000)) { // throttle resitricted before zc 20.
+            // firefly: desync pre-emption sensitivity (eeprom byte 16); larger shift = trips on smaller interval jumps
+            uint8_t firefly_dshift = (eepromBuffer.desync_sensitivity >= 1 && eepromBuffer.desync_sensitivity <= 4) ? eepromBuffer.desync_sensitivity : 1;
+            if ((getAbsDif(last_average_interval, average_interval) > (average_interval >> firefly_dshift)) && (average_interval < 2000)) { // throttle resitricted before zc 20.
                 zero_crosses = 0;
                 desync_happened++;
                 if ((!eepromBuffer.bi_direction && (input > 47)) || commutation_interval > 1000) {
@@ -2193,6 +2225,11 @@ if(zero_crosses < 5){
             }
             if (commutation_interval < 50) {
               filter_level = 2;
+            }
+            // firefly: optional extra BEMF filtering (eeprom byte 15) for high-inductance motors
+            if (eepromBuffer.filter_level_set && eepromBuffer.filter_level_set != 0xFF) {
+              uint16_t boosted = (uint16_t)filter_level + eepromBuffer.filter_level_set; // widen to avoid uint8_t wrap before clamp
+              filter_level = (boosted > 30) ? 30 : (uint8_t)boosted;
             }
 
             if (eepromBuffer.auto_advance) {
