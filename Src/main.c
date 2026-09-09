@@ -2151,6 +2151,12 @@ if(zero_crosses < 5){
             if (actual_current < 0) {
                 actual_current = 0;
             }             
+#ifdef CURRENT_SENSE_ESC_INDEX
+            // one shared current amp, wired only to this ESC index; the pin floats on the others
+            if (eepromBuffer.can.esc_index != CURRENT_SENSE_ESC_INDEX) {
+                actual_current = 0;
+            }
+#endif
             if (eepromBuffer.low_voltage_cut_off == 1) {  
                 if (battery_voltage < (cell_count * low_cell_volt_cutoff)) {
                   low_voltage_count++;

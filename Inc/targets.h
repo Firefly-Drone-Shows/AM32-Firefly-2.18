@@ -1267,15 +1267,21 @@
 
   Telemetry senses on this board:
   - PA6 is the default F051 current ADC pin but is SPI MISO here, and
-    the default voltage pin PA3 carries PWR_CURRENT_SENSE (an INA240A2
-    battery-current amp wired only to ESC #4; floating on ESCs 1-3).
-    So both analog readings are meaningless -> NO_CURRENT_SENSE and
-    NO_VOLTAGE_SENSE zero the esc.Status fields. Current limiting and
-    low-voltage cutoff are already disabled by the hard settings
-    (limits.current=102 engages only for 1..99; low_voltage_cut_off=0).
-  - Future: ESC #4 could report battery current on PA3/ch3 via the
-    INA240A2 (50 V/V) x 0.5 mOhm shunt = 25 mV/A (MILLIVOLT_PER_AMP 25).
+    the default voltage pin PA3 carries PWR_CURRENT_SENSE: an INA240A3
+    (100 V/V) across the 0.1 mOhm battery shunt = 10 mV/A, wired only to
+    the motor-4 MCU (floating on the other three). So current moves to
+    PA3/ch3 and is reported only by esc_index 3 (CURRENT_SENSE_ESC_INDEX);
+    the voltage rank is parked on unconnected PA2 and NO_VOLTAGE_SENSE
+    zeros the esc.Status voltage field. Current limiting and low-voltage
+    cutoff are already disabled by the hard settings (limits.current=102
+    engages only for 1..99; low_voltage_cut_off=0).
  */
+#define MILLIVOLT_PER_AMP 10
+#define CURRENT_ADC_PIN LL_GPIO_PIN_3
+#define CURRENT_ADC_CHANNEL LL_ADC_CHANNEL_3
+#define CURRENT_SENSE_ESC_INDEX 3
+#define VOLTAGE_ADC_PIN LL_GPIO_PIN_2
+#define VOLTAGE_ADC_CHANNEL LL_ADC_CHANNEL_2
 #define TCAN_SCK_PORT GPIOB
 #define TCAN_SCK_PINNUM 3
 #define TCAN_MISO_PORT GPIOA
@@ -1287,7 +1293,6 @@
 #define TCAN_CS_PIN (1u << TCAN_CS_PINNUM)
 #define TCAN_NINT_PORT GPIOB
 #define TCAN_NINT_PINNUM 8
-#define NO_CURRENT_SENSE
 #define NO_VOLTAGE_SENSE
 #endif
 
