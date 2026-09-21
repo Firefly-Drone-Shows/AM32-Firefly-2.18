@@ -2321,6 +2321,39 @@
 #define DEAD_TIME 24
 #define HARDWARE_GROUP_FIREFLY
 #define USE_SERIAL_TELEMETRY
+/*
+  ADC senses, per the FF_ESC_GEN2_4In1_A3 schematic (same board as
+  FIREFLY_G20_F051_CAN; see that target for the full wiring notes).
+
+  The MCU_F051 default ADC pins are wrong on this board and must not be
+  left to fall through: PA5 is MTR_SENS_C, the phase C comparator input,
+  and PA6 is SPI1_MISO to the TCAN4550. Sampling them yields nonsense
+  telemetry and puts the ADC sampling cap on a BEMF sense node.
+
+  What the board actually offers:
+  - PA3 (pin 9) carries PWR_CURRENT_SENSE, the battery shunt amplifier
+    output. Populated parts are an INA240A3 (100 V/V) across a 0.1 mOhm
+    shunt = 10 mV/A; the Rev A3 schematic PDF still shows the older
+    INA240A2 + 0.5 mOhm and is stale here. This is total battery current,
+    not per-motor current, and every ESC reporting it reports the same
+    number. The CAN target gates it to one esc_index; a PWM board has no
+    CAN identity to gate on, so it is left ungated here.
+  - There is no per-ESC voltage divider anywhere on the board, so the
+    voltage rank is parked on PA2 (pin 8), which is unconnected. The
+    reported battery voltage is meaningless - do not tune from it. It is
+    harmless because the hard settings ship with low_voltage_cut_off = 0
+    and limits.current = 102 (the limiter engages only for 1..99).
+    NO_VOLTAGE_SENSE is only read by the DroneCAN code, so it is not set
+    here; there is no equivalent hook in the KISS telemetry path.
+
+  Channel order: the ADC scans ascending, so ch2 lands in ADCDataDMA[0]
+  and ch3 in [1], which is what ADC_DMA_Callback's pin-mask test picks.
+ */
+#define MILLIVOLT_PER_AMP 10
+#define CURRENT_ADC_PIN LL_GPIO_PIN_3
+#define CURRENT_ADC_CHANNEL LL_ADC_CHANNEL_3
+#define VOLTAGE_ADC_PIN LL_GPIO_PIN_2
+#define VOLTAGE_ADC_CHANNEL LL_ADC_CHANNEL_2
 #endif
 
 /*******************************   G071 Targets
