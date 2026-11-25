@@ -410,6 +410,14 @@ char fast_deccel = 0;
 uint16_t last_duty_cycle = 0;
 uint16_t duty_cycle_setpoint = 0;
 char play_tone_flag = 0;
+#ifdef HARDWARE_GROUP_FIREFLY
+// Firefly: no startup tone at boot. The main loop plays it once after
+// STARTUP_TONE_DELAY_TICKS if the ESC is still unarmed; if it arms first
+// only the normal arming tone plays.
+#define STARTUP_TONE_DELAY_TICKS (2 * LOOP_FREQUENCY_HZ) // 2 seconds
+char startup_tone_pending = 1;
+volatile uint16_t startup_tone_ticks = 0;
+#endif
 
 typedef enum { GPIO_PIN_RESET = 0U,
     GPIO_PIN_SET } GPIO_PinState;
@@ -1410,6 +1418,11 @@ void tenKhzRoutine()
     duty_cycle = duty_cycle_setpoint;
     tenkhzcounter++;
     ledcounter++;
+#ifdef HARDWARE_GROUP_FIREFLY
+    if (startup_tone_ticks < STARTUP_TONE_DELAY_TICKS) {
+        startup_tone_ticks++;
+    }
+#endif
     ramp_count++;
     one_khz_loop_counter++;
     if (!armed) {
@@ -1889,6 +1902,8 @@ int main(void)
 #else
  #ifdef MCU_AT415
     play_tone_flag = 5;
+ #elif defined(HARDWARE_GROUP_FIREFLY)
+    // Firefly: startup tone is deferred, see startup_tone_pending
  #else
     playStartupTune();
 	#endif
@@ -1978,6 +1993,22 @@ if(zero_crosses < 5){
 }
 
        RELOAD_WATCHDOG_COUNTER();
+
+#ifdef HARDWARE_GROUP_FIREFLY
+        if (startup_tone_pending && startup_tone_ticks >= STARTUP_TONE_DELAY_TICKS) {
+            startup_tone_pending = 0;
+            // irqs off so the 20kHz routine cannot arm (and play the arming
+            // tone) between the check and the tune; playStartupTune()
+            // re-enables them when it finishes
+            __disable_irq();
+            if (!armed) {
+                playStartupTune();
+            } else {
+                __enable_irq();
+            }
+            RELOAD_WATCHDOG_COUNTER();
+        }
+#endif
 
         if (eepromBuffer.variable_pwm == 1) {      // uses range defined by pwm frequency setting
             tim1_arr = map(commutation_interval, 96, 200, TIMER1_MAX_ARR / 2,
