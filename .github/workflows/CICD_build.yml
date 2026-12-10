@@ -1,12 +1,19 @@
 name: CI Build Linux
 
-on: 
+# Builds every target on pushes and PRs. Firefly releases: a tag vX.Y.0 on the
+# release branch firefly-2.20-pwm-adc (the branch swarm_compute_hub's
+# .gitmodules names) publishes the Firefly G20 targets as a GitHub
+# PRE-release; swarm_compute_hub integration-tests it and promotes it to a
+# full release (swarm_compute_hub docs/RELEASE_PROCESS.md). X.Y is
+# VERSION_MAJOR.VERSION_MINOR in Inc/version.h, the version the ESC reports,
+# so the patch number is always 0. Tags are permanent: a failed version is
+# fixed in the next one.
+on:
   push:
-    branches: ["main"]
+    branches: ["main", "firefly-2.20-pwm-adc"]
     tags:
-      - 'v[0-9]+.[0-9]+'
+      - 'v*'
   pull_request:
-    branches: ["main"]
   workflow_dispatch:
     inputs:
       file_type:
@@ -29,6 +36,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: 'recursive'
+          fetch-depth: 0   # the tag-on-release-branch check needs history
 
       - name: Build CI
         shell: bash
@@ -49,18 +57,27 @@ jobs:
             obj/*.hex
           retention-days: 60
 
-      - name: Find and store hex files
-        if: startsWith(github.ref, 'refs/tags/') && matrix.os == 'ubuntu-latest'
-        run: |
-          hex_files=$(find obj -type f -name "*.${{ inputs.include_hex }}" | tr '\n' ',' | sed 's/,$//')
-          echo "Found hex files: $hex_files"
-          echo "HEX_FILES=$hex_files" >> $GITHUB_ENV
-
-      - name: Upload release assets
-        if: startsWith(github.ref, 'refs/tags/') && matrix.os == 'ubuntu-latest'
-        uses: softprops/action-gh-release@v2
-        with:
-          files: ${{ env.HEX_FILES }}
+      - name: Publish the tag as a pre-release
+        if: startsWith(github.ref, 'refs/tags/v') && matrix.os == 'ubuntu-latest'
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-              
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          RELEASE_BRANCH: firefly-2.20-pwm-adc
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$GITHUB_SHA" "origin/$RELEASE_BRANCH" \
+            || { echo "::error::$TAG is not on $RELEASE_BRANCH; merge there, then tag it"; exit 1; }
+          major=$(sed -nE 's/^#define VERSION_MAJOR[[:space:]]+([0-9]+).*/\1/p' Inc/version.h)
+          minor=$(sed -nE 's/^#define VERSION_MINOR[[:space:]]+([0-9]+).*/\1/p' Inc/version.h)
+          [ "$TAG" = "v$major.$minor.0" ] \
+            || { echo "::error::Inc/version.h says $major.$minor; tag it v$major.$minor.0, not $TAG"; exit 1; }
+          files=()
+          for target in FIREFLY_G20_F051 FIREFLY_G20_F051_CAN; do
+            for ext in bin hex; do
+              f="obj/AM32_${target}_$major.$minor.$ext"
+              [ -f "$f" ] || { echo "::error::$f was not built"; exit 1; }
+              files+=("$f")
+            done
+          done
+          gh release create "$TAG" "${files[@]}" --prerelease --title "$TAG" --verify-tag \
+            --notes "Firefly G20 ESC firmware. Pre-release until swarm_compute_hub integration passes."
