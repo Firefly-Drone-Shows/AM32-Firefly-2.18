@@ -1,13 +1,13 @@
 name: CI Build Linux
 
-# Builds every target on pushes and PRs. Firefly releases: a tag vX.Y.0 on the
-# release branch firefly-2.20-pwm-adc (the branch swarm_compute_hub's
-# .gitmodules names) publishes the Firefly G20 targets as a GitHub
+# Builds the Kiwi's ESC firmware (FIREFLY_G20_F051, PWM) and nothing else, on
+# pushes and PRs. A tag vX.Y.0 on the release branch firefly-2.20-pwm-adc (the
+# branch swarm_compute_hub's .gitmodules names) publishes it as a GitHub
 # PRE-release; swarm_compute_hub integration-tests it and promotes it to a
 # full release (swarm_compute_hub docs/RELEASE_PROCESS.md). X.Y is
 # VERSION_MAJOR.VERSION_MINOR in Inc/version.h, the version the ESC reports,
 # so the patch number is always 0. Tags are permanent: a failed version is
-# fixed in the next one.
+# fixed in the next one. (AM32's build of every board is not run here.)
 on:
   push:
     branches: ["main", "firefly-2.20-pwm-adc"]
@@ -15,47 +15,8 @@ on:
       - 'v*'
   pull_request:
   workflow_dispatch:
-    inputs:
-      file_type:
-        description: 'File type to upload (hex or elf)'
-        required: true
-        default: 'hex'
-        type: choice
-        options:
-          - hex
-          - elf
 
 jobs:
-  build:
-    runs-on: ${{ matrix.os }}
-
-    strategy:
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: 'recursive'
-
-      - name: Build CI
-        shell: bash
-        run: |
-          if [ "$RUNNER_OS" == "Linux" ]; then
-            make arm_sdk_install
-            make -j8
-          elif [ "$RUNNER_OS" == "Windows" ]; then
-            make arm_sdk_install
-            tools/windows/make/bin/make
-          fi
-
-      - name: Archive build
-        uses: actions/upload-artifact@v4
-        with:
-          name: AM32-binaries-${{ matrix.os }}
-          path: |
-            obj/*.hex
-          retention-days: 60
-
   # The Firefly release build: ci/build.sh, the same command swarm_compute_hub
   # runs for an untagged checkout, in the image its first line names.
   firefly:
