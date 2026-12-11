@@ -19,3 +19,6 @@ Keil_Projects/Listings
 .vscode/settings.json
 /Keil_Projects/*.lst
 linux-tools.tar.gz
+
+# ci/build.sh output
+dist/
