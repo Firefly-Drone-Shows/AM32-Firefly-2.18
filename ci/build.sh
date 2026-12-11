@@ -3,16 +3,16 @@
 # swarm_compute_hub for an untagged checkout. Run as root from the repo root
 # inside the image above (arm64 or amd64), with the repo mounted:
 #   docker run --rm -v "$PWD":/src -w /src ubuntu:24.04 bash ci/build.sh dist
-# Builds the Firefly G20 targets with the same compiler `make arm_sdk_install`
+# Builds the Kiwi's ESC target (FIREFLY_G20_F051, PWM) with the same compiler `make arm_sdk_install`
 # provides (xPack arm-none-eabi-gcc 10.3.1-2.3), fetched for this machine's
-# architecture, and leaves AM32_<target>_<version>.bin and .hex for
-# FIREFLY_G20_F051 and FIREFLY_G20_F051_CAN in <outdir>. The version is
+# architecture, and leaves AM32_FIREFLY_G20_F051_<version>.bin and .hex in
+# <outdir>. The version is
 # VERSION_MAJOR.VERSION_MINOR in Inc/version.h as X.Y.0 when HEAD is the tag
 # vX.Y.0; otherwise X.Y.0+g<sha> (".dirty" with local changes).
 set -euo pipefail
 OUT="${1:?usage: ci/build.sh <outdir>}"
 cd "$(dirname "$0")/.."
-TARGETS="FIREFLY_G20_F051 FIREFLY_G20_F051_CAN"
+TARGETS="FIREFLY_G20_F051"   # the Kiwi flies the PWM build, not _CAN
 XPACK=10.3.1-2.3
 
 export DEBIAN_FRONTEND=noninteractive
