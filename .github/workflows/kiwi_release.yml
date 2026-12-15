@@ -1,8 +1,9 @@
 name: Kiwi ESC release
 
 # Firefly's own workflow, kept apart from AM32's CICD_build.yml so merging
-# upstream AM32 never conflicts with it. (CICD_build.yml builds every AM32
-# board; disable it in the Actions tab rather than editing it.)
+# upstream AM32 never conflicts with it. (CICD_build.yml, upstream's build of
+# every board, runs only for main and vX.Y tags, so not for this branch or its
+# vX.Y.0 tags.)
 #
 # Builds the Kiwi's ESC firmware (FIREFLY_G20_F051, PWM) with ci/build.sh on
 # pushes and PRs. A tag vX.Y.0 on the release branch firefly-2.20-pwm-adc (the
