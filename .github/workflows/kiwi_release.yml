@@ -1,0 +1,78 @@
+name: Kiwi ESC release
+
+# Firefly's own workflow, kept apart from AM32's CICD_build.yml so merging
+# upstream AM32 never conflicts with it. (CICD_build.yml builds every AM32
+# board; disable it in the Actions tab rather than editing it.)
+#
+# Builds the Kiwi's ESC firmware (FIREFLY_G20_F051, PWM) with ci/build.sh on
+# pushes and PRs. A tag vX.Y.0 on the release branch firefly-2.20-pwm-adc (the
+# branch swarm_compute_hub's .gitmodules names) publishes it as a GitHub
+# PRE-release; swarm_compute_hub integration-tests it and promotes it to a
+# full release (swarm_compute_hub docs/RELEASE_PROCESS.md). X.Y is
+# VERSION_MAJOR.VERSION_MINOR in Inc/version.h, the version the ESC reports,
+# so the patch number is always 0. Tags are permanent: a failed version is
+# fixed in the next one. Push the tag alone; this workflow makes the release.
+on:
+  push:
+    branches: ["firefly-2.20-pwm-adc"]
+    tags:
+      - 'v*'
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  # ci/build.sh is the same command swarm_compute_hub runs for an untagged
+  # checkout, in the image its first line names.
+  firefly:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # the release, tags only
+    env:
+      RELEASE_BRANCH: firefly-2.20-pwm-adc
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the tag-on-release-branch check and the version need history
+
+      - name: Check the tag is on the release branch
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" "origin/$RELEASE_BRANCH" \
+            || { echo "::error::$TAG is not on $RELEASE_BRANCH; merge there, then tag it"; exit 1; }
+
+      - name: Build (ci/build.sh)
+        run: |
+          image=$(sed -n '1s/^# image: //p' ci/build.sh)
+          docker run --rm -v "$PWD":/src -w /src "$image" bash ci/build.sh dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AM32-Firefly
+          path: dist/AM32_*
+          if-no-files-found: error
+
+      - name: Publish the tag as a pre-release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          # ci/build.sh names the files after Inc/version.h; they carry exactly
+          # the tag's version only when it matches and HEAD is the clean tag.
+          v="${TAG#v}"
+          files=(dist/AM32_FIREFLY_G20_F051_"$v".bin dist/AM32_FIREFLY_G20_F051_"$v".hex)
+          for f in "${files[@]}"; do
+            [ -f "$f" ] || { echo "::error::no $f (built: $(ls dist)); tag the version Inc/version.h says, as vX.Y.0"; exit 1; }
+          done
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # Someone made the release by hand: attach the files to it (never
+            # replacing one already there) and keep it a pre-release.
+            gh release upload "$TAG" "${files[@]}"
+            gh release edit "$TAG" --prerelease
+          else
+            gh release create "$TAG" "${files[@]}" --prerelease --title "$TAG" --verify-tag \
+              --notes "Firefly G20 ESC firmware (PWM). Pre-release until swarm_compute_hub integration passes."
+          fi
