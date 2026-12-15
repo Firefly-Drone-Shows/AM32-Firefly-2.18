@@ -575,6 +575,35 @@ uint16_t waitTime = 0;
 uint16_t signaltimeout = 0;
 uint8_t ubAnalogWatchdogStatus = RESET;
 
+#ifdef MOTOR_TEST_SPIN
+/*
+ * BENCH SPIN TEST BUILD - NOT FLIGHT FIRMWARE.
+ * The signal input capture is never started, so nothing on the signal pad
+ * can arm the ESC or command throttle. The normal startup tune is not played.
+ * After a power-on reset only:
+ *   countdown: three rising beeps, one per 0.4 s beat, each on a different
+ *     phase pair (A-B, C-A, B-C), so a missing beep points to a bad phase;
+ *   on the fourth beat, 20% throttle for 0.5 s;
+ *   soft brake (low-side FETs on for 30% of each PWM period) for 0.5 s;
+ *   all FETs off, then a two-note done tone. The ESC stays disarmed until
+ *   power is removed.
+ * After any other reset (watchdog, software, debugger) it plays one long low
+ * beep and does not spin, so a fault or a reset loop can never repeat the spin.
+ */
+#define MOTOR_TEST_THROTTLE_PERCENT 20
+#define MOTOR_TEST_SPIN_MS 500
+#define MOTOR_TEST_BEAT_MS 400      // countdown: one beep per beat, spin on the 4th beat
+#define MOTOR_TEST_BEEP_MS 150      // length of each countdown beep
+#define MOTOR_TEST_BRAKE_PERCENT 30 // soft brake strength (same as AM32 drag brake 3)
+#define MOTOR_TEST_BRAKE_MS 500     // must be long enough for the motor to stop
+#define MOTOR_TEST_INPUT (47 + MOTOR_TEST_THROTTLE_PERCENT * 20) // throttle scale 47..2047
+#define MOTOR_TEST_SPIN_TICKS ((uint32_t)LOOP_FREQUENCY_HZ * MOTOR_TEST_SPIN_MS / 1000)
+
+enum { MOTOR_TEST_IDLE, MOTOR_TEST_SPINNING, MOTOR_TEST_DONE };
+volatile uint8_t motor_test_state = MOTOR_TEST_IDLE;
+volatile uint32_t motor_test_ticks = 0; // counts tenKhzRoutine ticks while spinning
+#endif
+
 #ifdef NEED_INPUT_READY
 volatile char input_ready = 0;
 #endif
@@ -654,10 +683,16 @@ void loadEEpromSettings()
     // A page with a different layout version (0xFF blank, 0x00 zeroed, or
     // 0x02 from a 2.189 unit) is re-seeded from the Firefly table and
     // written back so the configurator shows real values. Pilots re-tune.
+#ifdef MOTOR_TEST_SPIN
+    // Spin test: always run the compiled Firefly settings from the table
+    // above, whatever the page holds, and never write the settings page.
+    setFireflySettings();
+#else
     if (eepromBuffer.eeprom_version != EEPROM_VERSION) {
         setFireflySettings();
         saveEEpromSettings();
     }
+#endif
 #if DRONECAN_SUPPORT
     // One image serves PWM and CAN drones. A board provisioned with a CAN
     // node id (tools/gen_firefly_can_config.py) is a CAN drone: select the
@@ -889,7 +924,9 @@ void loadEEpromSettings()
 
 void saveEEpromSettings()
 {
+#ifndef MOTOR_TEST_SPIN // spin test never writes the settings page
     save_flash_nolib(eepromBuffer.buffer, sizeof(eepromBuffer.buffer), eeprom_address);
+#endif
 }
 
 uint16_t getSmoothedCurrent()
@@ -1415,6 +1452,11 @@ if (!stepper_sine && armed) {
 
 void tenKhzRoutine()
 { // 20khz as of 2.00 to be renamed
+#ifdef MOTOR_TEST_SPIN
+    if (motor_test_state == MOTOR_TEST_SPINNING) {
+        motor_test_ticks++;
+    }
+#endif
     duty_cycle = duty_cycle_setpoint;
     tenkhzcounter++;
     ledcounter++;
@@ -1814,6 +1856,127 @@ static void checkDeviceInfo(void)
 
 }
 
+#ifdef MOTOR_TEST_SPIN
+void playBJNote(uint16_t freq, uint16_t bduration); // sounds.c
+
+// Delay that keeps the watchdog fed (it trips after ~1.6 s).
+static void motorTestDelayMs(uint16_t ms)
+{
+    while (ms--) {
+        delayMillis(1);
+        RELOAD_WATCHDOG_COUNTER();
+    }
+}
+
+// True only for a genuine power-up. The flags are cleared afterwards so the
+// next reset is judged on its own (the bootloader does not touch them).
+static uint8_t motorTestPowerOnReset(void)
+{
+    const uint32_t csr = RCC->CSR;
+    RCC->CSR |= RCC_CSR_RMVF;
+    if (!(csr & RCC_CSR_PORRSTF)) {
+        return 0;
+    }
+    if (csr & (RCC_CSR_IWDGRSTF | RCC_CSR_WWDGRSTF | RCC_CSR_SFTRSTF)) {
+        return 0;
+    }
+    return 1;
+}
+
+// One beep through the motor windings on the given commutation step (phase
+// pair), done the way the startup tune does it: interrupts held off so the
+// 20 kHz loop cannot overwrite the beep duty.
+static void motorTestBeep(uint8_t step, uint16_t freq_hz, uint16_t on_ms, uint16_t off_ms)
+{
+    __disable_irq();
+    RELOAD_WATCHDOG_COUNTER();
+    comStep(step);
+    playBJNote(freq_hz, on_ms);
+    allOff();
+    SET_PRESCALER_PWM(0);
+    SET_AUTO_RELOAD_PWM(TIMER1_MAX_ARR);
+    RELOAD_WATCHDOG_COUNTER();
+    __enable_irq();
+    motorTestDelayMs(off_ms);
+}
+
+// Stop driving, brake softly, switch the bridge off and disarm for good, then
+// play the done tone. Done with interrupts off and the zero-cross and
+// commutation interrupts cleared, so no pending commutation can re-energise a
+// phase. Interrupts stay off through the brake so the 20 kHz loop cannot
+// overwrite the brake duty.
+static void motorTestStop(void)
+{
+    __disable_irq();
+    maskPhaseInterrupts();
+    DISABLE_COM_TIMER_INT();
+    COM_TIMER->SR = 0;
+    NVIC_ClearPendingIRQ(COM_TIMER_IRQ);
+    armed = 0;
+    running = 0;
+    old_routine = 1;
+    newinput = 0;
+    adjusted_input = 0;
+    input = 0;
+    duty_cycle_setpoint = 0;
+    allOff();
+    motor_test_state = MOTOR_TEST_DONE;
+    // Soft brake the way AM32's drag brake does it: high sides off, low sides
+    // switched by TIM1 so they short the windings for BRAKE_PERCENT of each
+    // PWM period. Much gentler than fullBrake(), much quicker than coasting.
+    SET_PRESCALER_PWM(0);
+    SET_AUTO_RELOAD_PWM(TIMER1_MAX_ARR);
+    SET_DUTY_CYCLE_ALL(TIMER1_MAX_ARR - ((MOTOR_TEST_BRAKE_PERCENT * 20 * TIMER1_MAX_ARR) / 2000));
+    proportionalBrake();
+    motorTestDelayMs(MOTOR_TEST_BRAKE_MS);
+    allOff(); // all six FETs off
+    RELOAD_WATCHDOG_COUNTER();
+    __enable_irq();
+    motorTestBeep(3, 2000, 100, 50); // done tone: two falling notes
+    motorTestBeep(3, 1000, 100, 0);
+}
+
+// Runs once, before the main loop. Takes the place of the startup tune.
+static void motorTestStart(void)
+{
+    // No Firefly deferred startup tune either: the main loop would play it
+    // about 2 s after boot while unarmed, i.e. after the done tone.
+    startup_tone_pending = 0;
+    if (!motorTestPowerOnReset()) {
+        motorTestDelayMs(500);
+        motorTestBeep(3, 300, 600, 0); // one long low beep: not a power-up, no spin
+        motor_test_state = MOTOR_TEST_DONE;
+        return;
+    }
+    // Countdown: three rising beeps on a steady beat, the motor starts on the
+    // fourth. Each beep drives a different phase pair: A-B, C-A, B-C.
+    motorTestBeep(1, 1000, MOTOR_TEST_BEEP_MS, MOTOR_TEST_BEAT_MS - MOTOR_TEST_BEEP_MS);
+    motorTestBeep(3, 1500, MOTOR_TEST_BEEP_MS, MOTOR_TEST_BEAT_MS - MOTOR_TEST_BEEP_MS);
+    motorTestBeep(5, 2000, MOTOR_TEST_BEEP_MS, MOTOR_TEST_BEAT_MS - MOTOR_TEST_BEEP_MS);
+    signaltimeout = 0;
+    motor_test_ticks = 0;
+    motor_test_state = MOTOR_TEST_SPINNING;
+    armed = 1;
+}
+
+// Called on every main-loop pass: holds 20% throttle until the time is up.
+static void motorTestService(void)
+{
+    if (motor_test_state != MOTOR_TEST_SPINNING) {
+        return;
+    }
+    // There is deliberately no input signal: keep the armed signal-loss
+    // check from resetting the MCU while the test is running.
+    signaltimeout = 0;
+    if (motor_test_ticks >= MOTOR_TEST_SPIN_TICKS) {
+        motorTestStop();
+        return;
+    }
+    newinput = MOTOR_TEST_INPUT;
+    setInput();
+}
+#endif // MOTOR_TEST_SPIN
+
 int main(void)
 {
 
@@ -1921,11 +2084,16 @@ int main(void)
     inputSet = 1;
 
 #else
+#ifdef MOTOR_TEST_SPIN
+    // Spin test: the DShot/PWM input capture is never started, so nothing on
+    // the signal pad can arm the ESC or command throttle.
+#else
     // checkForHighSignal();     // will reboot if signal line is high for 10ms
     receiveDshotDma();
     if (drive_by_rpm) {
         use_speed_control_loop = 1;
     }
+#endif
 #endif
 
 #endif // end fixed duty mode ifdef
@@ -1954,10 +2122,17 @@ int main(void)
   startup_max_duty_cycle = startup_max_duty_cycle + 400;
 #endif
 
+#ifdef MOTOR_TEST_SPIN
+    motorTestStart();
+#endif
+
     while (1) {
 e_com_time = ((commutation_intervals[0] + commutation_intervals[1] + commutation_intervals[2] + commutation_intervals[3] + commutation_intervals[4] + commutation_intervals[5]) + 4) >> 1; // COMMUTATION INTERVAL IS 0.5US INCREMENTS
 #if defined(FIXED_DUTY_MODE) || defined(FIXED_SPEED_MODE)
         setInput();
+#endif
+#ifdef MOTOR_TEST_SPIN
+        motorTestService();
 #endif
 
 #ifdef NEED_INPUT_READY

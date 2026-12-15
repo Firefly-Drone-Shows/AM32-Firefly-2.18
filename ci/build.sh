@@ -12,7 +12,8 @@
 set -euo pipefail
 OUT="${1:?usage: ci/build.sh <outdir>}"
 cd "$(dirname "$0")/.."
-TARGETS="FIREFLY_G20_F051"   # the Kiwi flies the PWM build, not _CAN
+# Spin-test branch: builds the bench spin test, NOT flight firmware.
+TARGETS="FIREFLY_G20_F051_SPIN_TEST"
 XPACK=10.3.1-2.3
 
 export DEBIAN_FRONTEND=noninteractive

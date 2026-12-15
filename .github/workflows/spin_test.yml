@@ -1,0 +1,28 @@
+name: Spin test build
+
+# Bench motor spin test, NOT flight firmware. Every push to this branch builds
+# FIREFLY_G20_F051_SPIN_TEST with ci/build.sh (same image and toolchain as the
+# release) and attaches the .bin/.hex to the run as an artifact.
+on:
+  push:
+    branches: ["firefly-2.20-spin-test"]
+
+jobs:
+  spin-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # ci/build.sh names the files after the commit
+
+      - name: Build (ci/build.sh)
+        run: |
+          image=$(sed -n '1s/^# image: //p' ci/build.sh)
+          docker run --rm -v "$PWD":/src -w /src "$image" bash ci/build.sh dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AM32-spin-test
+          path: dist/AM32_*
+          if-no-files-found: error
+          retention-days: 90

@@ -2315,6 +2315,27 @@
 #define USE_SERIAL_TELEMETRY
 #endif
 
+#ifdef FIREFLY_G20_F051_SPIN_TEST
+/*
+  BENCH SPIN TEST ONLY - NOT FLIGHT FIRMWARE. See ../README.md.
+  Same board as FIREFLY_G20_F051 below (pins, dead time, ADC). MOTOR_TEST_SPIN
+  makes main.c skip the startup tune, ignore the signal input and, on power-up
+  only, play a three-beep countdown, spin the motor at 20% for 0.5 s, brake it
+  softly, switch the bridge off for good and play a done tone.
+ */
+#define FILE_NAME "FIREFLY_G20_F051_SPIN_TEST"
+#define FIRMWARE_NAME "SPIN TEST   "
+#define MOTOR_TEST_SPIN
+#define DEAD_TIME 24
+#define HARDWARE_GROUP_FIREFLY
+#define USE_SERIAL_TELEMETRY
+#define MILLIVOLT_PER_AMP 10
+#define CURRENT_ADC_PIN LL_GPIO_PIN_3
+#define CURRENT_ADC_CHANNEL LL_ADC_CHANNEL_3
+#define VOLTAGE_ADC_PIN LL_GPIO_PIN_2
+#define VOLTAGE_ADC_CHANNEL LL_ADC_CHANNEL_2
+#endif
+
 #ifdef FIREFLY_G20_F051
 #define FILE_NAME "FIREFLY_G20_F051"
 #define FIRMWARE_NAME "Firefly G20 "
